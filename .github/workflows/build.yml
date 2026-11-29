@@ -1,0 +1,30 @@
+name: Build ParallelX Settings Fix
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Theos
+        uses: Randomblock1/theos-action@v1.6
+      - name: Build package
+        run: |
+          set -euo pipefail
+          make clean
+          make package FINALPACKAGE=1
+          shopt -s nullglob
+          pkgs=(packages/*.deb)
+          test "${#pkgs[@]}" -eq 1
+          dpkg-deb --info "${pkgs[0]}"
+          dpkg-deb --contents "${pkgs[0]}"
+      - name: Upload deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: ParallelXSettingsFix-1.0.3
+          path: packages/*.deb
+          if-no-files-found: error
