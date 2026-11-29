@@ -19,7 +19,9 @@ static NSString *pxLogPath = nil;
 // cold-start first tap can be read back from the app container.
 static void pxLog(const char *fmt, ...) {
     if (!pxLogPath) {
-        pxLogPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"pxfix.log"];
+        // Fixed, world-readable-by-mobile location: the app container path is
+        // not reachable over SSH for this device.
+        pxLogPath = @"/var/mobile/Library/Preferences/pxfix.log";
     }
     char body[1024];
     va_list ap;
