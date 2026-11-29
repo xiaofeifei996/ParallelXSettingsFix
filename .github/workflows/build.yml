@@ -36,15 +36,21 @@ jobs:
           lib=$(find .theos/_ -name 'PXSettingsFix.dylib' | head -1)
           echo "dylib: $lib"
           lipo -info "$lib"
-          lipo -extract arm64e -output /tmp/px-arm64e.dylib "$lib"
-          python3 - <<'PY'
-          import struct
-          b = open('/tmp/px-arm64e.dylib', 'rb').read(16)
-          cpu, sub = struct.unpack('<II', b[4:12])
-          print('cpu=0x%x sub=0x%x' % (cpu, sub))
-          assert cpu == 0x0100000c, 'arm64e slice missing'
-          assert sub == 0x80000002, 'arm64e ABI is not v2'
-          print('OK: arm64e ABI v2')
+          python3 - "$lib" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], 'rb').read(4096)
+          magic = struct.unpack('>I', data[:4])[0]
+          assert magic in (0xcafebabe, 0xcafebabf), 'not a fat binary'
+          count = struct.unpack('>I', data[4:8])[0]
+          slices = []
+          for i in range(count):
+              cpu, sub = struct.unpack('>II', data[8 + i*20:16 + i*20])
+              slices.append((cpu, sub))
+          print('slices:', [(hex(c), hex(s)) for c, s in slices])
+          arm64e = [s for c, s in slices if c == 0x0100000c]
+          assert arm64e, 'arm64e slice missing'
+          assert 0x80000002 in arm64e, 'arm64e slice is not ABI v2'
+          print('OK: fat binary contains arm64e ABI v2')
           PY
       - name: Upload deb
         uses: actions/upload-artifact@v4
