@@ -33,9 +33,8 @@ jobs:
       - name: Verify arm64e ABI v2 slice
         run: |
           set -euo pipefail
-          rm -rf /tmp/pxverify && mkdir -p /tmp/pxverify
-          dpkg-deb -x packages/*.deb /tmp/pxverify
-          lib=/tmp/pxverify/Library/MobileSubstrate/DynamicLibraries/PXSettingsFix.dylib
+          lib=$(find .theos/_ -name 'PXSettingsFix.dylib' | head -1)
+          echo "dylib: $lib"
           lipo -info "$lib"
           lipo -extract arm64e -output /tmp/px-arm64e.dylib "$lib"
           python3 - <<'PY'
