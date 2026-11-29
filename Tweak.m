@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <stdio.h>
+#import <time.h>
 
 @interface PSViewController : UIViewController
 - (id)initForContentSize:(CGSize)size;
@@ -11,18 +13,46 @@
 @end
 
 static IMP pxPreviousIMP = NULL;
+static NSString *pxLogPath = nil;
+
+// Diagnostic build: append a timestamped line so the exact failure point on a
+// cold-start first tap can be read back from the app container.
+static void pxLog(const char *fmt, ...) {
+    if (!pxLogPath) {
+        pxLogPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"pxfix.log"];
+    }
+    char body[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(body, sizeof(body), fmt, ap);
+    va_end(ap);
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    char line[1200];
+    snprintf(line, sizeof(line), "[%ld.%03ld] %s\n", (long)ts.tv_sec, ts.tv_nsec / 1000000, body);
+
+    FILE *f = fopen([pxLogPath fileSystemRepresentation], "a");
+    if (!f) return;
+    fputs(line, f);
+    fclose(f);
+}
 
 static Class pxDetailClass(id spec) {
     if (!spec) return Nil;
     Class cls = Nil;
     @try {
         id detail = [(id)spec propertyForKey:@"detail"];
+        pxLog("  detail value=%s class=%s", detail ? [[detail description] UTF8String] : "(nil)",
+              detail ? class_getName([detail class]) : "-");
         if ([detail isKindOfClass:[NSString class]] && [(NSString *)detail length] > 0) {
             cls = NSClassFromString((NSString *)detail);
         }
     } @catch (NSException *e) {
+        pxLog("  EXCEPTION in propertyForKey: %s", [[e description] UTF8String]);
         cls = Nil;
     }
+    pxLog("  resolved class=%s", cls ? class_getName(cls) : "(nil)");
     return cls;
 }
 
@@ -30,24 +60,35 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
 
 static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attempt) {
     @autoreleasepool {
+        pxLog("tap row=%ld attempt=%lu host=%s", (long)[ip row], (unsigned long)attempt,
+              class_getName([host class]));
+
+        id nc = nil;
+        @try {
+            nc = [(UIViewController *)host navigationController];
+        } @catch (NSException *e) {}
+        pxLog("  navigationController=%s view.window=%s", nc ? "yes" : "nil",
+              [(UIViewController *)host view].window ? "yes" : "nil");
+
         id spec = nil;
         @try {
             spec = [(id)host specifierAtIndexPath:ip];
         } @catch (NSException *e) {
+            pxLog("  EXCEPTION specifierAtIndexPath: %s", [[e description] UTF8String]);
             spec = nil;
         }
 
         Class cls = pxDetailClass(spec);
 
-        // Cold start: rows are not materialised yet. Retry briefly instead of
-        // swallowing the tap, then give up quietly.
         if (!spec || !cls) {
-            if (attempt < 12) {
+            if (attempt < 30) {
+                pxLog("  -> retry %lu", (unsigned long)(attempt + 1));
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
                     pxHandle(host, tv, ip, attempt + 1);
                 });
             } else {
+                pxLog("  -> GAVE UP (no specifier/class)");
                 [tv deselectRowAtIndexPath:ip animated:YES];
             }
             return;
@@ -60,15 +101,19 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
         if (size.width <= 0 || size.height <= 0) {
             size = [UIScreen mainScreen].bounds.size;
         }
+        pxLog("  size=%.0fx%.0f", size.width, size.height);
 
         PSViewController *vc = nil;
         @try {
             vc = [[cls alloc] initForContentSize:size];
         } @catch (NSException *e) {
+            pxLog("  EXCEPTION alloc/init: %s", [[e description] UTF8String]);
             vc = nil;
         }
+        pxLog("  controller=%s", vc ? class_getName([vc class]) : "(nil)");
 
         if (!vc) {
+            pxLog("  -> GAVE UP (no controller)");
             [tv deselectRowAtIndexPath:ip animated:YES];
             return;
         }
@@ -78,10 +123,27 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
                 [(id)vc performSelector:@selector(setSpecifier:) withObject:spec];
             if ([vc respondsToSelector:@selector(setParentController:)])
                 [(id)vc performSelector:@selector(setParentController:) withObject:host];
+        } @catch (NSException *e) {
+            pxLog("  EXCEPTION setSpecifier/parent: %s", [[e description] UTF8String]);
+        }
+
+        pxLog("  calling pushController");
+        @try {
             [(id)host pushController:vc];
-        } @catch (NSException *e) {}
+            pxLog("  pushController returned");
+        } @catch (NSException *e) {
+            pxLog("  EXCEPTION pushController: %s", [[e description] UTF8String]);
+        }
 
         [tv deselectRowAtIndexPath:ip animated:NO];
+
+        @try {
+            UINavigationController *nvc = [(UIViewController *)host navigationController];
+            pxLog("  nav depth after push=%lu top=%s", (unsigned long)[[nvc viewControllers] count],
+                  nvc.topViewController ? class_getName([nvc.topViewController class]) : "(nil)");
+        } @catch (NSException *e) {
+            pxLog("  nav inspect failed");
+        }
     }
 }
 
@@ -91,15 +153,21 @@ static void pxDidSelect(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
 
 static BOOL pxInstall(void) {
     Class cls = objc_getClass("PXSettingsListController");
+    pxLog("install: class=%s", cls ? "found" : "missing");
     if (!cls) return NO;
 
     SEL sel = @selector(tableView:didSelectRowAtIndexPath:);
     Method m = class_getInstanceMethod(cls, sel);
+    pxLog("install: method=%s", m ? "found" : "missing");
     if (!m) return NO;
 
-    if (method_getImplementation(m) == (IMP)pxDidSelect) return YES;
+    if (method_getImplementation(m) == (IMP)pxDidSelect) {
+        pxLog("install: already hooked");
+        return YES;
+    }
 
     pxPreviousIMP = method_setImplementation(m, (IMP)pxDidSelect);
+    pxLog("install: HOOKED, previous=%p", (void *)pxPreviousIMP);
     return YES;
 }
 
@@ -112,6 +180,7 @@ static void pxRetry(NSUInteger remaining) {
 }
 
 __attribute__((constructor)) static void pxInit(void) {
+    pxLog("=== PXSettingsFix 1.1.0 loaded, log=%s", [pxLogPath ?: @"" UTF8String]);
     pxInstall();
     dispatch_async(dispatch_get_main_queue(), ^{
         pxRetry(150);
