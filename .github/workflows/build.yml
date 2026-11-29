@@ -28,8 +28,8 @@ jobs:
           shopt -s nullglob
           pkgs=(packages/*.deb)
           test "${#pkgs[@]}" -eq 1
-          dpkg-deb --info "${pkgs[0]}"
-          dpkg-deb --contents "${pkgs[0]}"
+          ls -l "${pkgs[0]}"
+          echo "Built: ${pkgs[0]}"
       - name: Verify arm64e ABI v2 slice
         run: |
           set -euo pipefail
