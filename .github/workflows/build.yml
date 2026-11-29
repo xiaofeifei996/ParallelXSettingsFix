@@ -7,9 +7,17 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # macOS is required: only Xcode's clang emits arm64e ABI v2
+    # (cpusubtype 0x80000002), which iOS 16 arm64e processes accept.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          ls /Applications | grep -i '^Xcode' || true
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)/Contents/Developer"
+          xcodebuild -version
       - name: Install Theos
         uses: Randomblock1/theos-action@v1.6
       - name: Build package
@@ -22,9 +30,26 @@ jobs:
           test "${#pkgs[@]}" -eq 1
           dpkg-deb --info "${pkgs[0]}"
           dpkg-deb --contents "${pkgs[0]}"
+      - name: Verify arm64e ABI v2 slice
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/pxverify && mkdir -p /tmp/pxverify
+          dpkg-deb -x packages/*.deb /tmp/pxverify
+          lib=/tmp/pxverify/Library/MobileSubstrate/DynamicLibraries/PXSettingsFix.dylib
+          lipo -info "$lib"
+          lipo -extract arm64e -output /tmp/px-arm64e.dylib "$lib"
+          python3 - <<'PY'
+          import struct
+          b = open('/tmp/px-arm64e.dylib', 'rb').read(16)
+          cpu, sub = struct.unpack('<II', b[4:12])
+          print('cpu=0x%x sub=0x%x' % (cpu, sub))
+          assert cpu == 0x0100000c, 'arm64e slice missing'
+          assert sub == 0x80000002, 'arm64e ABI is not v2'
+          print('OK: arm64e ABI v2')
+          PY
       - name: Upload deb
         uses: actions/upload-artifact@v4
         with:
-          name: ParallelXSettingsFix-1.0.6
+          name: ParallelXSettingsFix-1.0.7
           path: packages/*.deb
           if-no-files-found: error
