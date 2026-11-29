@@ -4,6 +4,6 @@ Depends: firmware (>= 15.0)
 Conflicts: com.moxuan.parallelx (<< 0.1.0~alpha466)
 Architecture: iphoneos-arm64e
 Description: Fix ParallelX settings pane crash on iOS 16.4
-Version: 1.0.7
+Version: 1.0.8
 Author: minis
 Maintainer: minis
