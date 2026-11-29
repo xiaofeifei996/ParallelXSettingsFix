@@ -7,14 +7,11 @@
 
 @interface PSListController : UIViewController
 - (id)specifierAtIndexPath:(NSIndexPath *)indexPath;
-- (void)selectSpecifier:(id)specifier;
 - (void)pushController:(id)controller;
 @end
 
 static IMP pxPreviousIMP = NULL;
 
-// Resolve the detail controller class for a specifier, defensively: the
-// bundle's specifier dictionary can be incomplete on a cold start.
 static Class pxDetailClass(id spec) {
     if (!spec) return Nil;
     Class cls = Nil;
@@ -40,11 +37,11 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
             spec = nil;
         }
 
-        BOOL ready = spec && pxDetailClass(spec) != Nil;
+        Class cls = pxDetailClass(spec);
 
-        // Cold start: the row's specifier is not materialised yet, so retry
-        // briefly rather than swallowing the tap.
-        if (!ready) {
+        // Cold start: rows are not materialised yet. Retry briefly instead of
+        // swallowing the tap, then give up quietly.
+        if (!spec || !cls) {
             if (attempt < 12) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
@@ -56,28 +53,13 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
             return;
         }
 
-        // Deselect first: the original crash came from PSListController
-        // re-resolving the row index inside its selection handling.
-        [tv deselectRowAtIndexPath:ip animated:NO];
-
-        // Hand the specifier straight to PSListController. This bypasses the
-        // row-index lookup that dereferences a nil specifier on iOS 16.4 and
-        // performs the push with Apple's own timing.
-        BOOL pushed = NO;
-        if ([host respondsToSelector:@selector(selectSpecifier:)]) {
-            @try {
-                [(id)host selectSpecifier:spec];
-                pushed = YES;
-            } @catch (NSException *e) {
-                pushed = NO;
-            }
+        CGSize size = {0, 0};
+        @try {
+            size = [(UIViewController *)host view].bounds.size;
+        } @catch (NSException *e) {}
+        if (size.width <= 0 || size.height <= 0) {
+            size = [UIScreen mainScreen].bounds.size;
         }
-
-        if (pushed) return;
-
-        Class cls = pxDetailClass(spec);
-        CGSize size = [(UIViewController *)host view].bounds.size;
-        if (size.width <= 0 || size.height <= 0) size = [UIScreen mainScreen].bounds.size;
 
         PSViewController *vc = nil;
         @try {
@@ -85,7 +67,11 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
         } @catch (NSException *e) {
             vc = nil;
         }
-        if (!vc) return;
+
+        if (!vc) {
+            [tv deselectRowAtIndexPath:ip animated:YES];
+            return;
+        }
 
         @try {
             if ([vc respondsToSelector:@selector(setSpecifier:)])
@@ -94,6 +80,8 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
                 [(id)vc performSelector:@selector(setParentController:) withObject:host];
             [(id)host pushController:vc];
         } @catch (NSException *e) {}
+
+        [tv deselectRowAtIndexPath:ip animated:NO];
     }
 }
 
