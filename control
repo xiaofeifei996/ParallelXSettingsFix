@@ -1,9 +1,11 @@
-Package: com.moxuan.parallelx.settingsfix
-Name: ParallelX Settings Fix
-Depends: firmware (>= 15.0)
-Conflicts: com.moxuan.parallelx (<< 0.1.0~alpha466)
+Package: com.moxuan.parallelx
+Name: ParallelX with Settings Fix
+Description: ParallelX floating windows with the iOS 16 settings navigation fix.
+Maintainer: moxuan
+Author: moxuan
+Section: Tweaks
+Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0)
+Conflicts: com.m4fn3.myrtle, com.moxuan.myrtleswitcherfix, com.moxuan.moxuansplit, com.moxuan.swipeback, com.moxuan.parallelx.settingsfix
+Replaces: com.moxuan.parallelx.settingsfix
 Architecture: iphoneos-arm64e
-Description: Fix ParallelX settings pane crash on iOS 16.4
-Version: 1.1.2
-Author: minis
-Maintainer: minis
+Version: 0.1.0~alpha466+ios16+pxfix1.1.2
