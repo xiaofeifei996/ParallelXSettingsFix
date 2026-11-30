@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <Preferences/PSTableCell.h>
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <time.h>
@@ -15,12 +16,11 @@
 static IMP pxPreviousIMP = NULL;
 static NSString *pxLogPath = nil;
 
-// Diagnostic build: append a timestamped line so the exact failure point on a
-// cold-start first tap can be read back from the app container.
+// Diagnostic build: log the selected cell and specifier resolution for the
+// cold-start tap path.
 static void pxLog(const char *fmt, ...) {
     if (!pxLogPath) {
-        // Fixed, world-readable-by-mobile location: the app container path is
-        // not reachable over SSH for this device.
+        // Keep the diagnostic log in the device-wide mobile preferences directory.
         pxLogPath = @"/var/mobile/Library/Preferences/pxfix.log";
     }
     char body[1024];
@@ -58,12 +58,38 @@ static Class pxDetailClass(id spec) {
     return cls;
 }
 
-static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attempt);
+static id pxSpecifierForTap(id host, UITableView *tv, NSIndexPath *ip) {
+    UITableViewCell *cell = nil;
+    id spec = nil;
+    @try {
+        cell = [tv cellForRowAtIndexPath:ip];
+        if ([cell isKindOfClass:[PSTableCell class]]) {
+            spec = ((PSTableCell *)cell).specifier;
+        } else if ([cell respondsToSelector:@selector(specifier)]) {
+            spec = [cell performSelector:@selector(specifier)];
+        }
+    } @catch (NSException *e) {
+        pxLog("  cell lookup exception: %s", [[e description] UTF8String]);
+    }
+    pxLog("  indexPath section=%ld row=%ld cell=%s cellSpecifier=%p",
+          (long)[ip section], (long)[ip row], cell ? class_getName([cell class]) : "(nil)", spec);
+    if (spec) return spec;
 
-static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attempt) {
+    @try {
+        spec = [(id)host specifierAtIndexPath:ip];
+    } @catch (NSException *e) {
+        pxLog("  EXCEPTION specifierAtIndexPath: %s", [[e description] UTF8String]);
+    }
+    pxLog("  indexPath fallback specifier=%p", spec);
+    return spec;
+}
+
+static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attempt, id cachedSpec);
+
+static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attempt, id cachedSpec) {
     @autoreleasepool {
-        pxLog("tap row=%ld attempt=%lu host=%s", (long)[ip row], (unsigned long)attempt,
-              class_getName([host class]));
+        pxLog("tap section=%ld row=%ld attempt=%lu host=%s", (long)[ip section], (long)[ip row],
+              (unsigned long)attempt, class_getName([host class]));
 
         id nc = nil;
         @try {
@@ -72,14 +98,7 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
         pxLog("  navigationController=%s view.window=%s", nc ? "yes" : "nil",
               [(UIViewController *)host view].window ? "yes" : "nil");
 
-        id spec = nil;
-        @try {
-            spec = [(id)host specifierAtIndexPath:ip];
-        } @catch (NSException *e) {
-            pxLog("  EXCEPTION specifierAtIndexPath: %s", [[e description] UTF8String]);
-            spec = nil;
-        }
-
+        id spec = cachedSpec ?: pxSpecifierForTap(host, tv, ip);
         Class cls = pxDetailClass(spec);
 
         if (!spec || !cls) {
@@ -87,7 +106,7 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
                 pxLog("  -> retry %lu", (unsigned long)(attempt + 1));
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
                                dispatch_get_main_queue(), ^{
-                    pxHandle(host, tv, ip, attempt + 1);
+                    pxHandle(host, tv, ip, attempt + 1, spec);
                 });
             } else {
                 pxLog("  -> GAVE UP (no specifier/class)");
@@ -150,7 +169,7 @@ static void pxHandle(id host, UITableView *tv, NSIndexPath *ip, NSUInteger attem
 }
 
 static void pxDidSelect(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
-    pxHandle(self, tv, ip, 0);
+    pxHandle(self, tv, ip, 0, nil);
 }
 
 static BOOL pxInstall(void) {
@@ -182,7 +201,7 @@ static void pxRetry(NSUInteger remaining) {
 }
 
 __attribute__((constructor)) static void pxInit(void) {
-    pxLog("=== PXSettingsFix 1.1.0 loaded, log=%s", [pxLogPath ?: @"" UTF8String]);
+    pxLog("=== PXSettingsFix 1.1.2 loaded, log=/var/mobile/Library/Preferences/pxfix.log");
     pxInstall();
     dispatch_async(dispatch_get_main_queue(), ^{
         pxRetry(150);
