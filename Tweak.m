@@ -1,5 +1,5 @@
 #import <UIKit/UIKit.h>
-#import <Preferences/PSTableCell.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdio.h>
 #import <time.h>
@@ -63,10 +63,9 @@ static id pxSpecifierForTap(id host, UITableView *tv, NSIndexPath *ip) {
     id spec = nil;
     @try {
         cell = [tv cellForRowAtIndexPath:ip];
-        if ([cell isKindOfClass:[PSTableCell class]]) {
-            spec = ((PSTableCell *)cell).specifier;
-        } else if ([cell respondsToSelector:@selector(specifier)]) {
-            spec = [cell performSelector:@selector(specifier)];
+        SEL specifierSEL = sel_registerName("specifier");
+        if ([cell respondsToSelector:specifierSEL]) {
+            spec = ((id (*)(id, SEL))objc_msgSend)(cell, specifierSEL);
         }
     } @catch (NSException *e) {
         pxLog("  cell lookup exception: %s", [[e description] UTF8String]);
