@@ -18,13 +18,15 @@ jobs:
           ls /Applications | grep -i '^Xcode' || true
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)/Contents/Developer"
           xcodebuild -version
-      - name: Install Theos
+      - name: Install RootHide Theos
         uses: Randomblock1/theos-action@v1.6
+        with:
+          theos-src: https://github.com/roothide/theos
       - name: Build package
         run: |
           set -euo pipefail
-          make clean
-          make package FINALPACKAGE=1
+          make clean THEOS_PACKAGE_SCHEME=roothide
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
           shopt -s nullglob
           pkgs=(packages/*.deb)
           test "${#pkgs[@]}" -eq 1
@@ -36,6 +38,9 @@ jobs:
           lib=$(find .theos/_ -name 'PXSettingsFix.dylib' | head -1)
           echo "dylib: $lib"
           lipo -info "$lib"
+          install_id=$(otool -arch arm64e -D "$lib" | tail -n 1)
+          echo "arm64e install id: $install_id"
+          test "$install_id" = "@loader_path/.jbroot/Library/MobileSubstrate/DynamicLibraries/PXSettingsFix.dylib"
           python3 - "$lib" <<'PY'
           import struct, sys
           data = open(sys.argv[1], 'rb').read(4096)
@@ -55,6 +60,6 @@ jobs:
       - name: Upload deb
         uses: actions/upload-artifact@v4
         with:
-          name: ParallelXSettingsFix-1.1.2
+          name: ParallelXSettingsFix-1.1.2-roothide
           path: packages/*.deb
           if-no-files-found: error
