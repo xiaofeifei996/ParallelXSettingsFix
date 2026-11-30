@@ -46,9 +46,10 @@ jobs:
               './Library/MobileSubstrate/DynamicLibraries/PXSettingsFix.dylib',
               './Library/PreferenceBundles/ParallelXPrefs.bundle/Root.plist',
           ]
+          print(listing)
           for path in required:
-              assert path in listing, f'missing package payload: {path}'
-          assert './var/jb/' not in listing, 'unexpected fixed rootless prefix'
+              assert path.removeprefix('./') in listing, f'missing package payload: {path}'
+          assert 'var/jb/' not in listing, 'unexpected fixed rootless prefix'
           print('OK: single RootHide package payload')
           PY
           dpkg-deb -x "$pkg" /tmp/px-package
